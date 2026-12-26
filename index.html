@@ -7056,6 +7056,38 @@ body[data-screen="ops"] #app>.content{padding-bottom:0;overscroll-behavior-y:con
  #app #screen-ops.active :is(.filter-tab,.ops-editor-toggle){min-height:32px}
 }
 </style>
+<style id="iphone-home-height">
+html.iphone-home,html.iphone-home body,html.iphone-home #app{height:var(--home-height)}
+html.iphone-home #app{position:relative}
+html.iphone-home #app>.nav,html.iphone-home #fabAddOp,html.iphone-home #tripsFab{position:absolute}
+</style>
+<script>
+(function(){
+  if(!/iPhone/.test(navigator.userAgent) ||
+     !(navigator.standalone || matchMedia('(display-mode: standalone)').matches))return;
+  const root=document.documentElement;
+  function fit(){
+    const portrait=matchMedia('(orientation: portrait)').matches;
+    if(!portrait){
+      root.classList.remove('iphone-home');
+      root.style.removeProperty('--home-height');
+      return;
+    }
+    const w=Math.min(screen.width,screen.height),h=Math.max(screen.width,screen.height);
+    if(Math.abs(innerWidth-w)>2)return;
+    const gap=h-innerHeight;
+    // In standalone mode WebKit can exclude the status bar twice. Do not follow keyboard resizes.
+    if(gap < -2 || gap > 96)return;
+    root.style.setProperty('--home-height',h+'px');
+    root.classList.add('iphone-home');
+  }
+  fit();
+  window.addEventListener('pageshow',fit);
+  window.addEventListener('resize',fit);
+  window.addEventListener('orientationchange',()=>setTimeout(fit,400));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)fit()});
+})();
+</script>
 <script id="kb-guard">
 // Пока открыта клавиатура, всё, что вводится, держим над ней; после закрытия возвращаем как было
 (function(){
