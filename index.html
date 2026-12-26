@@ -7070,6 +7070,28 @@ body[data-screen="ops"] #app>.content{padding-bottom:0;overscroll-behavior-y:con
 @media(max-width:540px){
   #modalOverlay .modal .date-fields .date-line:has(> #opDate){width:100%;max-width:316px}
 }
+/* Only the date and draft controls in New Operation. */
+#modalOverlay .modal .field-row.date-fields{
+  grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+  gap:9px!important;align-items:end
+}
+#modalOverlay .date-fields>div{min-width:0;margin-bottom:9px!important}
+:root #modalOverlay .modal .date-fields .field .date-line input#opDate[type=date]{
+  height:44px;min-height:44px;padding:0 6px!important
+}
+#modalOverlay #opDraftToggle{min-height:44px;gap:6px}
+#modalOverlay #opDraftToggle .draft-toggle-sub{display:block;white-space:normal}
+@media(max-width:400px){
+  #modalOverlay .modal .field-row.date-fields{grid-template-columns: min(188px,62%) minmax(0,1fr);gap:6px!important}
+  #modalOverlay #opDraftToggle{padding-inline:5px!important;gap:4px}
+}
+@media(max-width:359px){
+  #modalOverlay #opDraftToggle .draft-toggle-sub{display:none}
+  :root #modalOverlay .modal .date-fields .field .date-line input#opDate[type=date]{padding:0 2px!important}
+}
+@media(max-width:319px){
+  #modalOverlay .modal .field-row.date-fields{grid-template-columns:minmax(0,1fr);gap:0!important}
+}
 </style>
 <style id="iphone-home-height">
 html.iphone-home,html.iphone-home body,html.iphone-home #app{height:var(--home-height)}
