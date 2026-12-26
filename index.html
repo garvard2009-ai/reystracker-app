@@ -1771,7 +1771,7 @@ body.trip-locked #screen-trip #stavkaEUR#stavkaEUR,body.trip-locked #screen-trip
       <svg class="google-icon" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
       Войти через Google
     </button>
-    <div style="text-align:center;margin-top:12px;color:#526174;font-size:12px">РейсТрекер · v32</div>
+    <div style="text-align:center;margin-top:12px;color:#526174;font-size:12px">РейсТрекер · v34</div>
     <div id="authError" style="margin-top:12px;font-size:12px;color:var(--red);text-align:center;display:none"></div>
   </div>
 </div>
@@ -2042,7 +2042,7 @@ body.trip-locked #screen-trip #stavkaEUR#stavkaEUR,body.trip-locked #screen-trip
 
     <!-- SETTINGS SCREEN -->
     <div class="screen" id="screen-settings">
-      <div class="screen-heading"><div class="screen-heading-row"><div class="section-title">Настройки</div><small style="color:var(--muted)">v32</small></div></div>
+      <div class="screen-heading"><div class="screen-heading-row"><div class="section-title">Настройки</div><small style="color:var(--muted)">v34</small></div></div>
 
       <!-- ===== ОФОРМЛЕНИЕ ===== -->
       <div class="card" id="skinCard">
@@ -2592,6 +2592,9 @@ window.signOut = async () => {
   if(window._localDirty && !(await window._saveToCloud())){
     showToast('Сначала дождитесь сохранения или скачайте копию и разрешите конфликт.','error');return;
   }
+  clearInterval(_sessionTimer);
+  if(_sessionUid&&!window._sessionBlocked)await releaseSession(_sessionUid);
+  _sessionUid=null;
   if(unsubscribeData) { unsubscribeData(); unsubscribeData = null; }
   if(_syncInterval) { clearInterval(_syncInterval); _syncInterval = null; }
   if(_statusWatchUnsub) { _statusWatchUnsub(); _statusWatchUnsub = null; }
@@ -2608,6 +2611,86 @@ window.signOut = async () => {
   await fbSignOut(auth);
   location.reload();
 };
+
+// ===== ОДНО УСТРОЙСТВО: главный тот, кто вошёл первым =====
+// Пока приложение открыто, телефон раз в 30 с отмечается в users/{uid}/appdata/session.
+// Свернул или закрыл (и всё отправлено) — доступ освобождается. Нет отметок 2 минуты — тоже.
+const SESSION_TTL=120000, SESSION_BEAT=30000;
+let _sessionUid=null,_sessionTimer=null,_sessionQueue=Promise.resolve(),_sessionWarned=false;
+function deviceId(){
+  const k='reys_test_v1:device_id';
+  let v=localStorage.getItem(k);
+  if(!v){v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);localStorage.setItem(k,v);}
+  return v;
+}
+const sessionRef=uid=>doc(db,'users',uid,'appdata','session');
+const queued=job=>(_sessionQueue=_sessionQueue.then(job,job));
+const claimSession=uid=>queued(async()=>{
+  try{
+    const me=deviceId();
+    return await Promise.race([
+      runTransaction(db,async tx=>{
+        const snap=await tx.get(sessionRef(uid)), x=snap.exists()?snap.data():null;
+        if(x?.device && x.device!==me && Date.now()-x.at<SESSION_TTL)return 'busy';
+        tx.set(sessionRef(uid),{device:me,at:Date.now()});
+        return 'ok';
+      }),
+      new Promise((_,no)=>setTimeout(()=>no(Object.assign(Error('timeout'),{code:'unavailable'})),6000))
+    ]);
+  }catch(e){
+    console.warn('[SESSION]',e.code||e.message);
+    // Нет прав в правилах Firestore — сообщаем, но водителя не запираем
+    if(e.code==='permission-denied'&&!_sessionWarned){_sessionWarned=true;showToast('Контроль второго устройства не работает: проверьте правила Firestore','error');}
+    return 'unknown';
+  }
+});
+const releaseSession=uid=>queued(async()=>{
+  try{
+    await runTransaction(db,async tx=>{
+      const snap=await tx.get(sessionRef(uid));
+      if(snap.exists()&&snap.data().device===deviceId())tx.set(sessionRef(uid),{device:null,at:0});
+    });
+  }catch(e){console.warn('[SESSION] release',e.code||e.message);}
+});
+function showDeviceLock(on){
+  window._sessionBlocked=on;
+  let el=document.getElementById('deviceLock');
+  if(!on){el?.remove();return;}
+  if(el)return;
+  document.activeElement?.blur?.();
+  el=document.createElement('div');el.id='deviceLock';el.setAttribute('role','alertdialog');
+  el.style.cssText='position:fixed;inset:0;z-index:100000;background:var(--bg,#0f1117);color:var(--text,#fff);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:600 18px/1.45 var(--font,sans-serif)';
+  el.innerHTML='<div style="font-size:42px">📵</div><div>Приложение открыто на другом устройстве.<br>Дождитесь выхода.</div><button type="button" class="btn btn-primary" style="max-width:280px;min-height:48px">Проверить снова</button>';
+  el.querySelector('button').onclick=()=>sessionTick();
+  document.body.appendChild(el);
+}
+let _sessionWaiter=null;
+async function sessionTick(){
+  const uid=_sessionUid;if(!uid||document.hidden)return;
+  const result=await claimSession(uid);
+  if(uid!==_sessionUid)return;
+  if(result==='busy'){showDeviceLock(true);return;}
+  if(!window._sessionBlocked||result!=='ok')return;
+  if(_sessionWaiter){showDeviceLock(false);const go=_sessionWaiter;_sessionWaiter=null;go();}
+  else if(result==='ok')location.reload(); // взять свежие данные после другого телефона
+}
+async function enterSession(uid){
+  _sessionUid=uid;
+  clearInterval(_sessionTimer);
+  if(await claimSession(uid)!=='busy'){_sessionTimer=setInterval(sessionTick,SESSION_BEAT);return;}
+  showDeviceLock(true);
+  clearInterval(_sessionTimer);_sessionTimer=setInterval(sessionTick,5000);
+  await new Promise(go=>{_sessionWaiter=go;});
+  clearInterval(_sessionTimer);_sessionTimer=setInterval(sessionTick,SESSION_BEAT);
+}
+async function leaveSession(){
+  const uid=_sessionUid;if(!uid||window._sessionBlocked)return;
+  // Не отпускаем, пока есть неотправленные изменения
+  if(window._localDirty && !(await window._saveToCloud()))return;
+  if(document.hidden)await releaseSession(uid);
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveSession();else sessionTick();});
+window.addEventListener('pagehide',()=>{if(_sessionUid&&!window._sessionBlocked&&!window._localDirty)releaseSession(_sessionUid);});
 
 onAuthStateChanged(auth, async (user) => {
   console.log('Current user UID:', user?.uid);
@@ -2664,7 +2747,11 @@ onAuthStateChanged(auth, async (user) => {
   const userData = (await getDoc(userRef)).data();
 
   if (user.uid === ADMIN_UID || userData.status === 'approved') {
-    await showMainApp(user, userData);
+    await enterSession(user.uid); // ждём, пока другой телефон выйдет
+    if(auth.currentUser?.uid!==user.uid||currentUser?.uid!==user.uid)return;
+    const freshUser=(await getDocFromServer(userRef)).data();
+    if(user.uid!==ADMIN_UID&&freshUser?.status!=='approved'){clearInterval(_sessionTimer);_sessionUid=null;showPendingScreen(user,freshUser?.status||'deleted');return;}
+    await showMainApp(user, freshUser||userData);
     subscribeToData(user.uid);
   } else if (userData.status === 'blocked') {
     showPendingScreen(user, 'blocked');
@@ -2895,6 +2982,7 @@ function subscribeToData(uid) {
 
 window._markSyncPending=()=>setSyncStatus(window._conflict?'error':'syncing');
 window._saveToCloud = function() {
+  if(window._sessionBlocked)return Promise.resolve(false);
   if(window._conflict)return Promise.resolve(false);
   const uid=currentUser?.uid;
   if(!uid || window._currentUser?.uid!==uid || !window.state?.trips)return Promise.resolve(false);
@@ -3016,6 +3104,7 @@ function startStatusWatch(user) {
 // Полностью выкидываем пользователя из приложения: останавливаем все таймеры/подписки,
 // чистим локальный кэш, чистим состояние, делаем signOut из Google, показываем нужный экран.
 async function forceLogoutWithReason(reason, user) {
+  clearInterval(_sessionTimer);_sessionUid=null;
   // 1. Останавливаем подписку на статус (чтобы не сработала ещё раз во время cleanup)
   if (_statusWatchUnsub) { _statusWatchUnsub(); _statusWatchUnsub = null; }
   if (_approvalWatchUnsub) { _approvalWatchUnsub(); _approvalWatchUnsub = null; }
@@ -3097,10 +3186,17 @@ window.openAdmSheet = (uid) => {
       ${u.status !== 'approved' ? act('Одобрить', `adminApprove('${uid}')`) : ''}
       ${u.status !== 'blocked' ? act('Заблокировать', `adminBlock('${uid}')`, 'danger') : act('Разблокировать', `adminUnblock('${uid}')`)}
       ${act('Рейсы водителя', `adminViewDetails('${uid}')`)}
+      ${act('Освободить доступ', `adminReleaseDevice('${uid}')`)}
       <button class="danger" data-uid="${admEsc(uid)}" data-email="${admEsc(u.email)}" data-name="${admEsc(u.name||u.email||'пользователя')}" onclick="closeAdmSheet();adminDelete(this)">Удалить пользователя</button>
     </div>
     <div class="adm-sheet-group"><button class="cancel" onclick="closeAdmSheet()">Отмена</button></div>`;
   document.getElementById('admSheet').classList.add('open');
+};
+window.adminReleaseDevice = async (uid) => {
+  if(!currentUser || currentUser.uid !== ADMIN_UID)return;
+  if(!confirm('Освободить доступ? Делайте это, только если прежний телефон потерян, разбит или разряжен.'))return;
+  try{await setDoc(sessionRef(uid),{device:null,at:0});showToast('Доступ освобождён','success');}
+  catch(e){showToast('Не удалось освободить: '+e.message,'error');}
 };
 window.closeAdmSheet = () => document.getElementById('admSheet').classList.remove('open');
 
@@ -5386,6 +5482,11 @@ function markTripDirty(id){
   const st=document.getElementById('autosaveStatus');
   if(st){st.textContent='Изменения ещё не сохранены';st.style.color='var(--muted)';}
 }
+// Набранный текст не теряется, если на другом устройстве изменили что-то другое в этом рейсе
+function sameEditedFields(ids){
+  const c=tripDirty.context,x=ct();
+  return !!(c&&x&&c.id===x.id&&c.status===(x.trip.status||'active')&&ids.every(id=>String(c.trip[id]||'')===String(x.trip[id]||'')));
+}
 function commitTripForm(then){
   const next=()=>{if(typeof then==='function')then();};
   clearTimeout(_commitTimer);
@@ -5399,7 +5500,7 @@ function commitTripForm(then){
   const changed=[...tripDirty.ids].filter(id=>val(id)!==old(id));
   if(!changed.length){done();next();return;}
   const abort=msg=>{done();loadTripForm();showToast(msg,'error');};
-  if(isTripLocked()||!stillCurrent(tripDirty.context)){abort('Рейс изменён. Проверьте актуальные данные.');return;}
+  if(isTripLocked()||!sameEditedFields(changed)){abort('Рейс изменён. Проверьте актуальные данные.');return;}
   if(changed.some(id=>['rateEURPLN','rateEURBYN'].includes(id)&&!validRate(val(id)))){
     abort('Нужен положительный курс. Прежнее значение сохранено.');return;
   }
@@ -5416,7 +5517,7 @@ function commitTripForm(then){
   _commitWaiting=[next];
   const finish=()=>{const q=_commitWaiting||[];_commitWaiting=null;q.forEach(f=>f());};
   showReadyEditWarnDialog(()=>{
-    if(!stillCurrent(tripDirty.context)||isTripLocked()){
+    if(!sameEditedFields(changed)||isTripLocked()){
       _commitWaiting=null;abort('Рейс изменён. Повторите ввод.');return;
     }
     save();finish();
@@ -6551,9 +6652,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const el=document.getElementById(id);if(!el)return;
     el.addEventListener('input',function(){
       let v=this.value.replace(/[^0-9.,]/g,'');
-      const firstSep=v.search(/[.,]/);
-      if(firstSep!==-1){
-        v=v.substring(0,firstSep+1)+v.substring(firstSep+1).replace(/[.,]/g,'');
+      const lastSep=Math.max(v.lastIndexOf('.'),v.lastIndexOf(','));
+      if(lastSep!==-1){
+        v=v.substring(0,lastSep).replace(/[.,]/g,'')+v.substring(lastSep);
       }
       if(this.value!==v)this.value=v;
     });
@@ -7059,6 +7160,21 @@ body[data-screen="ops"] #app>.content{padding-bottom:0;overscroll-behavior-y:con
  #app #screen-ops.active .filter-tabs{margin-top:0!important}
  #app #screen-ops.active :is(.filter-tab,.ops-editor-toggle){min-height:32px}
 }
+</style>
+<style id="phone-adapt">
+/* Телефоны: поля от 16px (iPhone не увеличивает экран при вводе), кнопки от 44px под палец */
+@media (pointer:coarse){
+  #app#app#app#app#app input:not([type=checkbox]),#app#app#app#app#app select,#app#app#app#app#app textarea,
+  .modal input:not([type=checkbox])#opDate#opDate#opDate#opDate#opDate,
+  .modal input:not([type=checkbox])#editOpDate#editOpDate#editOpDate#editOpDate#editOpDate{font-size:16px!important;min-height:44px!important}
+  #app#app#app#app#app .status-btn,#app#app#app#app#app .pay-btn,#app#app#app#app#app .filter-tab,#app#app#app#app#app .trips-filter-chip,#app#app#app#app#app .date-today-btn{min-height:44px!important}
+  #app#app#app#app#app .date-today-btn{min-width:44px!important}
+  #app#app#app#app#app .date-line input{min-width:0!important}
+  #app#app#app#app#app .field-row.date-fields{column-gap:8px!important}
+  #app#app#app#app#app textarea#tripNote{padding-top:10px!important;padding-bottom:8px!important;line-height:22px!important}
+}
+#toastEl#toastEl{white-space:normal;width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center}
+body:has(.modal-overlay.open) #backupReminderToast{display:none!important}
 </style>
 <script id="kb-guard">
 // Пока открыта клавиатура, всё, что вводится, держим над ней; после закрытия возвращаем как было
